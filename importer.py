@@ -1,5 +1,6 @@
 
 import os
+import html
 import re
 import sqlite3
 import hashlib
@@ -73,10 +74,10 @@ def fetch_jobs():
                 if not posted:
                     continue
 
-                description = re.sub(
+                description = html.unescape(re.sub(
                     r"<[^>]+>", " ",
                     job.get("content", "")
-                )
+                ))
 
                 jobs.append({
                     "title": title,
@@ -159,6 +160,11 @@ def store(rows, path):
                     source, url, posted.isoformat()
                 ))
 
+                description = str(job.get('description', ''))
+                match = re.search(r'\b(\d+)\s*(?:[-–]\s*(\d+)|\+)?\s*years?\s+(?:of\s+)?(?:\w+\s+){0,3}experience', description, re.I)
+                low = int(match.group(1)) if match else None
+                high = int(match.group(2)) if match and match.group(2) else 60 if match else None
+                conn.execute('UPDATE jobs SET description=?, min_experience=?, max_experience=? WHERE id=?', (description, low, high, job_id))
                 count += 1
 
             except (KeyError, ValueError, TypeError):
