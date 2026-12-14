@@ -3,7 +3,7 @@ name: Daily job import
 
 on:
   schedule:
-    - cron: '30 7 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
