@@ -11,11 +11,30 @@ def db():
 def init():
  with db() as c: c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,skills TEXT DEFAULT '',education TEXT DEFAULT ''); CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,title TEXT,company TEXT,location TEXT,source TEXT,url TEXT,posted TEXT); CREATE TABLE IF NOT EXISTS saved(user_id INTEGER REFERENCES users(id),job_id TEXT REFERENCES jobs(id),PRIMARY KEY(user_id,job_id));''')
 init()
+
 @app.before_request
 def csrf():
- if request.endpoint=='ingest': return
- if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
- if request.method=='POST' and not hmac.compare_digest(session['csrf'],request.form.get('csrf','')): abort(400)
+    if request.endpoint == 'ingest':
+        return
+
+    if 'csrf' not in session:
+        session['csrf'] = secrets.token_hex(24)
+
+    if request.method == 'POST':
+        submitted_token = request.form.get('csrf', '')
+        session_token = session.get('csrf', '')
+
+        if not submitted_token or not hmac.compare_digest(
+            session_token, submitted_token
+        ):
+            if request.endpoint == 'auth':
+                return render_template(
+                    'auth.html',
+                    mode=request.view_args.get('mode', 'login'),
+                    error='Session expired. Please try again.'
+                ), 400
+
+            abort(400, description='Session expired. Refresh the page and try again.')
 @app.route('/')
 def home():
  q=request.args.get('q','').strip(); source=request.args.get('source',''); cutoff=(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat()
