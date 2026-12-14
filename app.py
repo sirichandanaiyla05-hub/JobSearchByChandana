@@ -33,6 +33,8 @@ def skills(text): return {s for s in SKILLS if re.search(r'(?<![\w])'+re.escape(
 def home(tab='latest'):
  if request.path=='/saved': tab='saved'
  if tab not in ('latest','all','recommended','saved'): abort(404)
+ if tab=='all': tab='recommended'
+ days=1 if tab=='latest' else 15
  u=user()
  from urllib.parse import urlencode
  roles=['QA Automation Engineer','Software Test Engineer','API Testing','Cloud Support Engineer','Junior DevOps Engineer','Java Developer','Python Developer','Application Support Engineer','AI Operations Analyst','Data Quality Analyst','Full Stack Developer','Technical Support Engineer']
@@ -40,7 +42,7 @@ def home(tab='latest'):
  for role in roles:
   for year in range(3):
    params={'experience':year}
-   if tab=='latest': params['jobAge']=1
+   params['jobAge']=days
    links.append(dict(role=role,year=year,url='https://www.naukri.com/'+role.lower().replace(' ','-')+'-jobs-in-hyderabad?'+urlencode(params)))
  with db() as c:
   rows=[dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY posted DESC')]; saved={r[0] for r in c.execute('SELECT job_id FROM saved WHERE user_id=?',(session.get('uid'),))}
@@ -49,7 +51,13 @@ def home(tab='latest'):
  have=have or skills('python java javascript mysql mongodb react flask spring boot aws azure gcp linux kubernetes selenium pytest playwright jenkins git rest api testing automation html css hibernate jira ci/cd api testing microservices data validation rlhf ai model evaluation')
  for j in rows:
   if tab=='saved' and j['id'] not in saved: continue
-  if tab=='latest' and j['posted']<(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat(): continue
+  if tab!='saved':
+   try:
+    posted=datetime.fromisoformat(j['posted'].replace('Z','+00:00'))
+    if posted.tzinfo is None: posted=posted.replace(tzinfo=timezone.utc)
+    now=datetime.now(timezone.utc)
+    if not now-timedelta(days=days)<=posted<=now: continue
+   except (ValueError,TypeError,AttributeError): continue
   if j['min_experience'] is None or j['min_experience']>2: continue
   required=skills(j['title']+' '+(j['description'] or '')); match=required&have
   j['match']=round(100*len(match)/len(required)) if required else 0
@@ -57,10 +65,10 @@ def home(tab='latest'):
   j['missing']=sorted(required-have)
   q=request.args.get('q','').strip().lower()
   if q and q not in (j['title']+' '+j['company']+' '+(j['description'] or '')).lower(): continue
-  if tab=='recommended' and not match: continue
+  # Include all eligible jobs; rank by skill overlap.
   out.append(j)
  if tab=='recommended': out.sort(key=lambda j:j['match'],reverse=True)
- return render_template('index.html',jobs=out,saved=saved,tab=tab,links=links,last_updated=max((j['posted'] for j in rows),default=None))
+ return render_template('index.html',jobs=out,saved=saved,tab=tab,days=days,links=links,last_updated=max((j['posted'] for j in rows),default=None))
 
 @app.route('/auth/<mode>',methods=['GET','POST'])
 def auth(mode):
