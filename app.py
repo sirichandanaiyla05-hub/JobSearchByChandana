@@ -39,7 +39,7 @@ def csrf():
 def home():
  q=request.args.get('q','').strip(); source=request.args.get('source',''); cutoff=(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat()
  with db() as c:
-  jobs=c.execute('SELECT * FROM jobs WHERE posted>=? AND (title LIKE ? OR company LIKE ?) AND (?="" OR source=?) ORDER BY posted DESC',(cutoff,'%'+q+'%','%'+q+'%',source,source)).fetchall()
+  jobs=c.execute('SELECT * FROM jobs WHERE (title LIKE ? OR company LIKE ?) AND (?="" OR source=?) ORDER BY posted DESC',('%'+q+'%','%'+q+'%',source,source)).fetchall()
   saved={r[0] for r in c.execute('SELECT job_id FROM saved WHERE user_id=?',(session.get('uid'),))}
  return render_template('index.html',jobs=jobs,saved=saved,q=q,source=source)
 @app.route('/auth/<mode>',methods=['GET','POST'])
