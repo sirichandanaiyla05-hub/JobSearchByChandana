@@ -65,7 +65,7 @@ def fetch_jobs():
                     "location", {}
                 ).get("name", "")
 
-                if "hyderabad" not in location.lower():
+                if not ("hyderabad" in location.lower() or ("remote" in location.lower() and "india" in location.lower())):
                     continue
 
                 if not any(
@@ -125,7 +125,7 @@ def store(rows, path):
                 if source != "Greenhouse":
                     continue
 
-                if "hyderabad" not in location.lower():
+                if not ("hyderabad" in location.lower() or ("remote" in location.lower() and "india" in location.lower())):
                     continue
 
                 parsed = urlparse(url)
@@ -169,8 +169,8 @@ def store(rows, path):
                 description = str(job.get('description', ''))
                 matches = list(re.finditer(r'\b(\d+)\s*(?:[-–]\s*(\d+)|\+)?\s*years?\s+(?:of\s+)?(?:[\w-]+\s+){0,3}experience', description, re.I))
                 low = max((int(m.group(1)) for m in matches), default=None)
-                high = None
-                if low is None and re.search(r'\b(fresher[s]?|no prior experience required)\b', description, re.I):
+                high = max((int(m.group(2)) for m in matches if m.group(2)), default=None)
+                if low is None and re.search(r'\b(fresher[s]?|no prior experience required|no experience required|fresh graduates?)\b', description, re.I):
                     low = 0
                 conn.execute('UPDATE jobs SET description=?, min_experience=?, max_experience=? WHERE id=?', (description, low, high, job_id))
                 count += 1

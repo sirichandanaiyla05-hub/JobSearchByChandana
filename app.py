@@ -25,12 +25,12 @@ def user():
  with db() as c: return c.execute('SELECT * FROM users WHERE id=?',(session.get('uid'),)).fetchone()
 @app.context_processor
 def context(): return {'me':user()}
-SKILLS=['python','java','javascript','typescript','sql','react','flask','django','spring boot','aws','azure','gcp','linux','docker','kubernetes','selenium','pytest','playwright','jenkins','git','rest api','html','css','c++','c#','node.js','devops','machine learning','excel','power bi','testing','automation','networking','.net']
+SKILLS=['python','java','javascript','typescript','sql','react','flask','django','spring boot','aws','azure','gcp','linux','docker','kubernetes','selenium','pytest','playwright','jenkins','git','rest api','html','css','c++','c#','node.js','devops','machine learning','excel','power bi','testing','automation','networking','.net','mysql','mongodb','hibernate','jira','ci/cd','api testing','microservices','data validation','rlhf','ai model evaluation']
 def skills(text): return {s for s in SKILLS if re.search(r'(?<![\w])'+re.escape(s)+r'(?![\w])',text.lower())}
 @app.get('/')
 @app.get('/jobs/<tab>')
 @app.get('/saved')
-def home(tab='all'):
+def home(tab='latest'):
  if request.path=='/saved': tab='saved'
  if tab not in ('latest','all','recommended','saved'): abort(404)
  u=user()
@@ -46,18 +46,21 @@ def home(tab='all'):
   rows=[dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY posted DESC')]; saved={r[0] for r in c.execute('SELECT job_id FROM saved WHERE user_id=?',(session.get('uid'),))}
  out=[]
  have=skills((u['skills'] or '')+' '+(u['resume_text'] or '')) if u else set()
- have=have or skills('python java javascript sql react flask spring boot aws azure gcp linux kubernetes selenium pytest playwright jenkins git rest api testing automation')
+ have=have or skills('python java javascript mysql mongodb react flask spring boot aws azure gcp linux kubernetes selenium pytest playwright jenkins git rest api testing automation html css hibernate jira ci/cd api testing microservices data validation rlhf ai model evaluation')
  for j in rows:
   if tab=='saved' and j['id'] not in saved: continue
   if tab=='latest' and j['posted']<(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat(): continue
   if j['min_experience'] is None or j['min_experience']>2: continue
   required=skills(j['title']+' '+(j['description'] or '')); match=required&have
   j['match']=round(100*len(match)/len(required)) if required else 0
-  j['matched']=', '.join(sorted(match))
+  j['matched']=sorted(match)
+  j['missing']=sorted(required-have)
+  q=request.args.get('q','').strip().lower()
+  if q and q not in (j['title']+' '+j['company']+' '+(j['description'] or '')).lower(): continue
   if tab=='recommended' and not match: continue
   out.append(j)
  if tab=='recommended': out.sort(key=lambda j:j['match'],reverse=True)
- return render_template('index.html',jobs=out,saved=saved,tab=tab,links=links)
+ return render_template('index.html',jobs=out,saved=saved,tab=tab,links=links,last_updated=max((j['posted'] for j in rows),default=None))
 
 @app.route('/auth/<mode>',methods=['GET','POST'])
 def auth(mode):
