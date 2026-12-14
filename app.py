@@ -33,26 +33,32 @@ def skills(text): return {s for s in SKILLS if re.search(r'(?<![\w])'+re.escape(
 def home(tab='all'):
  if request.path=='/saved': tab='saved'
  if tab not in ('latest','all','recommended','saved'): abort(404)
- u=user(); f=request.args; q=f.get('q','').lower(); loc=f.get('location','Hyderabad').lower()
+ u=user()
+ from urllib.parse import urlencode
+ roles=['QA Automation Engineer','Software Test Engineer','API Testing','Cloud Support Engineer','Junior DevOps Engineer','Java Developer','Python Developer','Application Support Engineer','AI Operations Analyst','Data Quality Analyst','Full Stack Developer','Technical Support Engineer']
+ links=[]
+ for role in roles:
+  for year in range(3):
+   params={'experience':year}
+   if tab=='latest': params['jobAge']=1
+   links.append(dict(role=role,year=year,url='https://www.naukri.com/'+role.lower().replace(' ','-')+'-jobs-in-hyderabad?'+urlencode(params)))
  with db() as c:
   rows=[dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY posted DESC')]; saved={r[0] for r in c.execute('SELECT job_id FROM saved WHERE user_id=?',(session.get('uid'),))}
  out=[]
+ have=skills((u['skills'] or '')+' '+(u['resume_text'] or '')) if u else set()
+ have=have or skills('python java javascript sql react flask spring boot aws azure gcp linux kubernetes selenium pytest playwright jenkins git rest api testing automation')
  for j in rows:
   if tab=='saved' and j['id'] not in saved: continue
   if tab=='latest' and j['posted']<(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat(): continue
-  if q not in (j['title']+' '+j['company']+' '+(j['description'] or '')).lower() or loc not in j['location'].lower(): continue
-  if any(f.get(k) and f[k]!=j[k] for k in ('source','work_mode','employment')): continue
-  try:
-   if f.get('experience') and (j['min_experience'] is None or not j['min_experience']<=float(f['experience'])<=j['max_experience']): continue
-   if f.get('salary') and (j['salary'] is None or j['salary']<float(f['salary'])): continue
-   if f.get('days') and j['posted']<(datetime.now(timezone.utc)-timedelta(days=int(f['days']))).isoformat(): continue
-  except (ValueError,TypeError): continue
-  required=skills(j['title']+' '+(j['description'] or '')); have=skills((u['skills'] or '')+' '+(u['resume_text'] or '')) if u else set(); match=required&have
-  j['match']=round(100*len(match)/len(required)) if required and have else None; j['matched']=', '.join(sorted(match))
+  if j['min_experience'] is None or j['min_experience']>2: continue
+  required=skills(j['title']+' '+(j['description'] or '')); match=required&have
+  j['match']=round(100*len(match)/len(required)) if required else 0
+  j['matched']=', '.join(sorted(match))
   if tab=='recommended' and not match: continue
   out.append(j)
- if tab=='recommended': out.sort(key=lambda j:j['match'] or 0,reverse=True)
- return render_template('index.html',jobs=out,saved=saved,tab=tab,f=f)
+ if tab=='recommended': out.sort(key=lambda j:j['match'],reverse=True)
+ return render_template('index.html',jobs=out,saved=saved,tab=tab,links=links)
+
 @app.route('/auth/<mode>',methods=['GET','POST'])
 def auth(mode):
  if mode not in ('login','register'): abort(404)

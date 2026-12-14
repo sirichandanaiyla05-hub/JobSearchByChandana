@@ -11,6 +11,12 @@ from urllib.parse import urlparse
 # Starter company boards
 COMPANIES = {
     "Highspot": "highspot",
+    "Uber": "uber",
+    "PhonePe": "phonepe",
+    "Razorpay": "razorpay",
+    "Zeta": "zeta",
+    "Thoughtworks": "thoughtworks",
+    "Samsara": "samsara",
     "Yext": "yext",
     "Fivetran": "fivetran",
     "Stripe": "stripe",
@@ -161,9 +167,11 @@ def store(rows, path):
                 ))
 
                 description = str(job.get('description', ''))
-                match = re.search(r'\b(\d+)\s*(?:[-–]\s*(\d+)|\+)?\s*years?\s+(?:of\s+)?(?:\w+\s+){0,3}experience', description, re.I)
-                low = int(match.group(1)) if match else None
-                high = int(match.group(2)) if match and match.group(2) else 60 if match else None
+                matches = list(re.finditer(r'\b(\d+)\s*(?:[-–]\s*(\d+)|\+)?\s*years?\s+(?:of\s+)?(?:[\w-]+\s+){0,3}experience', description, re.I))
+                low = max((int(m.group(1)) for m in matches), default=None)
+                high = None
+                if low is None and re.search(r'\b(fresher[s]?|no prior experience required)\b', description, re.I):
+                    low = 0
                 conn.execute('UPDATE jobs SET description=?, min_experience=?, max_experience=? WHERE id=?', (description, low, high, job_id))
                 count += 1
 
