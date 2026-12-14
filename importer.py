@@ -1,24 +1,188 @@
-import os, sqlite3, hashlib, requests
-from datetime import datetime, timezone, timedelta
+
+import os
+import re
+import sqlite3
+import hashlib
+import requests
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-def store(rows,path):
- if not isinstance(rows,list): raise ValueError('Expected list')
- now=datetime.now(timezone.utc); count=0
- with sqlite3.connect(path) as c:
-  for j in rows:
-   try:
-    title,company,location,source,url=[str(j[k]).strip() for k in ('title','company','location','source','url')]
-    posted=datetime.fromisoformat(j['posted'].replace('Z','+00:00')).astimezone(timezone.utc)
-    if not now-timedelta(hours=24)<=posted<=now: continue
-    if 'hyderabad' not in location.lower() or source not in ('LinkedIn','Naukri'): continue
-    if j['category'].lower()!='it' or not 0<=float(j['min_experience'])<=float(j['max_experience'])<=2: continue
-    host=urlparse(url).hostname or ''; domain={'LinkedIn':'linkedin.com','Naukri':'naukri.com'}[source]
-    if urlparse(url).scheme!='https' or not (host==domain or host.endswith('.'+domain)): continue
-    key=hashlib.sha256((title.lower()+'|'+company.lower()+'|'+location.lower()).encode()).hexdigest()
-    c.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,company=excluded.company,location=excluded.location,source=excluded.source,url=excluded.url,posted=excluded.posted WHERE excluded.posted>=jobs.posted',(key,title,company,location,source,url,posted.isoformat())); count+=1
-   except (KeyError,ValueError,TypeError,AttributeError): continue
- return count
-if __name__=='__main__':
- r=requests.get(os.environ['JOB_FEED_URL'],headers={'Authorization':'Bearer '+os.environ['JOB_FEED_KEY']},timeout=60); r.raise_for_status()
- r=requests.post(os.environ['SITE_URL'].rstrip('/')+'/internal/import',json=r.json(),headers={'Authorization':'Bearer '+os.environ['IMPORT_TOKEN']},timeout=60); r.raise_for_status(); print(r.json())
+# Starter company boards
+COMPANIES = {
+    "Highspot": "highspot",
+    "Yext": "yext",
+    "Fivetran": "fivetran",
+    "Stripe": "stripe",
+    "Databricks": "databricks",
+    "DigitalOcean": "digitalocean",
+    "GitLab": "gitlab",
+    "Twilio": "twilio"
+}
+
+IT_KEYWORDS = [
+    "software", "developer", "engineer",
+    "python", "java", "testing", "qa",
+    "cloud", "devops", "data analyst",
+    "security", "technical support",
+    "full stack", "frontend", "backend",
+    "automation", "machine learning",
+    "database", "data scientist",
+    "programmer", "site reliability"
+]
+
+
+def fetch_jobs():
+    jobs = []
+    successful = 0
+
+    for company, board in COMPANIES.items():
+        try:
+            api = (
+                "https://boards-api.greenhouse.io"
+                f"/v1/boards/{board}/jobs"
+            )
+
+            response = requests.get(
+                api,
+                params={"content": "true"},
+                timeout=30
+            )
+            response.raise_for_status()
+
+            data = response.json()
+            successful += 1
+
+            for job in data.get("jobs", []):
+                title = job.get("title", "")
+                location = job.get(
+                    "location", {}
+                ).get("name", "")
+
+                if "hyderabad" not in location.lower():
+                    continue
+
+                if not any(
+                    word in title.lower()
+                    for word in IT_KEYWORDS
+                ):
+                    continue
+
+                # Never treat updated_at as a posting date.
+                posted = job.get("first_published")
+
+                if not posted:
+                    continue
+
+                description = re.sub(
+                    r"<[^>]+>", " ",
+                    job.get("content", "")
+                )
+
+                jobs.append({
+                    "title": title,
+                    "company": company,
+                    "location": location,
+                    "source": "Greenhouse",
+                    "url": job.get("absolute_url", ""),
+                    "posted": posted,
+                    "description": description,
+                    "category": "it"
+                })
+
+            print(f"Checked {company}")
+
+        except Exception as error:
+            print(f"{company}: {error}")
+
+    if successful == 0:
+        raise RuntimeError("All company feeds failed")
+
+    return jobs
+
+
+def store(rows, path):
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of jobs")
+
+    count = 0
+
+    with sqlite3.connect(path) as conn:
+        for job in rows:
+            try:
+                title = job["title"]
+                company = job["company"]
+                location = job["location"]
+                source = job["source"]
+                url = job["url"]
+
+                if source != "Greenhouse":
+                    continue
+
+                if "hyderabad" not in location.lower():
+                    continue
+
+                parsed = urlparse(url)
+
+                if parsed.scheme != "https" or not parsed.hostname:
+                    continue
+
+                posted = datetime.fromisoformat(
+                    job["posted"].replace("Z", "+00:00")
+                )
+
+                if posted.tzinfo is None:
+                    continue
+
+                posted = posted.astimezone(timezone.utc)
+
+                if posted > datetime.now(timezone.utc):
+                    continue
+
+                job_id = hashlib.sha256(
+                    url.encode()
+                ).hexdigest()
+
+                conn.execute("""
+                    INSERT INTO jobs
+                    (id, title, company, location,
+                     source, url, posted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    company = excluded.company,
+                    location = excluded.location,
+                    source = excluded.source,
+                    url = excluded.url,
+                    posted = excluded.posted
+                """, (
+                    job_id, title, company, location,
+                    source, url, posted.isoformat()
+                ))
+
+                count += 1
+
+            except (KeyError, ValueError, TypeError):
+                continue
+
+    return count
+
+
+if __name__ == "__main__":
+    jobs = fetch_jobs()
+
+    print(f"Found {len(jobs)} Hyderabad IT jobs")
+
+    site = os.environ["SITE_URL"].rstrip("/")
+    token = os.environ["IMPORT_TOKEN"]
+
+    response = requests.post(
+        site + "/internal/import",
+        json=jobs,
+        headers={
+            "Authorization": "Bearer " + token
+        },
+        timeout=120
+    )
+
+    response.raise_for_status()
+    print(response.json())
